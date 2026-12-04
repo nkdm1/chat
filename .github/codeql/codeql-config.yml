@@ -1,0 +1,5 @@
+name: "chat - CodeQL"
+paths-ignore:
+  - node_modules
+  - .next
+  - drizzle/meta
