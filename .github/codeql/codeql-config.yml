@@ -1,4 +1,6 @@
 name: "chat - CodeQL"
+queries:
+  - uses: security-extended
 paths-ignore:
   - node_modules
   - .next
