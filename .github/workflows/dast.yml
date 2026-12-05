@@ -1,9 +1,9 @@
 name: DAST
 
 on:
-  push:
-    branches: [feat/dast] # TEMPORARY while DAST is being built; remove before merging
-  workflow_call: # will be called by ci.yml, like sast.yml
+  # Called by ci.yml on pull requests to main and pushes to main, so a critical
+  # finding fails CI and blocks merging and image publishing. Also runnable by hand.
+  workflow_call:
   workflow_dispatch:
 
 permissions: {}

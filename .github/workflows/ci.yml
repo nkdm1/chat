@@ -15,6 +15,14 @@ jobs:
       contents: read
       security-events: write
       actions: read
+
+  dast:
+    # App started with docker compose on the runner: ZAP Baseline, Wapiti (XSS, SQLi)
+    # and the IDOR test, with a gate. If it fails, CI fails, so publish-image is skipped.
+    uses: ./.github/workflows/dast.yml
+    permissions:
+      contents: read
+
   check:
     runs-on: ubuntu-latest
     services:
