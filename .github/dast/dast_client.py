@@ -45,10 +45,13 @@ class Client:
         self.username = None
         self.email = None
 
-    def request(self, method, path, body=None, expect=(200, 201), raw=None, content_type=None):
+    def request(self, method, path, body=None, expect=(200, 201), raw=None, content_type=None,
+                wait_on_429=False):
         """Calls the app; raises DastError unless the status is in `expect` (None = any).
 
         `body` is sent as JSON; `raw` + `content_type` send any other payload (multipart).
+        `wait_on_429` waits out the app's rate limit and retries (used for sign-up and
+        sign-in only: Better Auth allows 3 such requests per 10 s from one IP).
         """
         headers = {"Origin": APP}
         data = None
@@ -59,13 +62,20 @@ class Client:
             data = raw
             headers["Content-Type"] = content_type
         url = path if path.startswith("http") else APP + path
-        req = urllib.request.Request(url, data=data, method=method, headers=headers)
-        try:
-            with self.opener.open(req, timeout=30) as res:
-                status, raw = res.status, res.read()
-        except urllib.error.HTTPError as err:
-            status, raw = err.code, err.read()
-        payload = _read_json(raw)
+        for attempt in range(8 if wait_on_429 else 1):
+            req = urllib.request.Request(url, data=data, method=method, headers=headers)
+            try:
+                with self.opener.open(req, timeout=30) as res:
+                    status, raw_response, retry_after = res.status, res.read(), None
+            except urllib.error.HTTPError as err:
+                status, raw_response = err.code, err.read()
+                retry_after = err.headers.get("X-Retry-After") or err.headers.get("Retry-After")
+            if status != 429 or not wait_on_429:
+                break
+            delay = min(float(retry_after or 5) + 1, 15)
+            print(f"{self.label}: {path} rate limited, retrying in {delay:.0f} s ({attempt + 1}/8)")
+            time.sleep(delay)
+        payload = _read_json(raw_response)
         if expect is not None and status not in expect:
             raise DastError(f"{self.label}: {method} {path} -> {status}: {str(payload)[:300]}")
         return status, payload
@@ -111,9 +121,13 @@ def sign_up(label):
             "password": PASSWORD,
             "callbackURL": "/verify-email",
         },
+        wait_on_429=True,
     )
     client.request("GET", verification_link(client.email), expect=None)
-    client.request("POST", "/api/auth/sign-in/email", {"email": client.email, "password": PASSWORD})
+    client.request(
+        "POST", "/api/auth/sign-in/email", {"email": client.email, "password": PASSWORD},
+        wait_on_429=True,
+    )
     _, session = client.request("GET", "/api/auth/get-session")
     if not isinstance(session, dict) or not session.get("user"):
         raise DastError(f"{label}: not signed in after verification")
