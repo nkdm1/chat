@@ -2,22 +2,22 @@ name: SAST
 
 on:
   push:
-    branches: ["**"] # every push, on every branch
-  pull_request:
-    branches: [main]
+    branches-ignore: [main] # main and PRs to main are scanned by CI, which calls this workflow
+  workflow_call: # called by ci.yml, so a critical finding fails CI and blocks image publishing
   workflow_dispatch:
 
 permissions: {}
-
-concurrency:
-  group: sast-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   codeql:
     name: CodeQL
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      # github.workflow is "SAST" when run on its own and "CI" when called from ci.yml,
+      # so the two never cancel each other.
+      group: sast-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     permissions:
       contents: read
       security-events: write # upload results to the Security tab
