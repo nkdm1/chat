@@ -25,7 +25,8 @@ paths:
                 name: { type: string, default: "DAST group", example: "DAST group" }
                 memberIds:
                   type: array
-                  items: { type: string }
+                  # Wapiti builds arrays from the item schema, so the friend id goes there too.
+                  items: { type: string, default: "__FRIEND_ID__", example: "__FRIEND_ID__" }
                   default: ["__FRIEND_ID__"]
                   example: ["__FRIEND_ID__"]
       responses:
