@@ -1,0 +1,196 @@
+openapi: 3.0.3
+info:
+  title: chat API - DAST scan surface
+  version: "1.0"
+  description: >-
+    Endpoints of the chat app that take user input, for the Wapiti XSS and
+    SQL injection scan in CI. setup_scan.py replaces the placeholder ids
+    with objects it creates in the throwaway environment, so every request
+    reaches the code behind authentication and validation.
+servers:
+  - url: http://localhost:3000
+
+paths:
+  /api/conversations:
+    post:
+      summary: Create a group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, memberIds]
+              properties:
+                name: { type: string, default: "DAST group", example: "DAST group" }
+                memberIds:
+                  type: array
+                  # Wapiti builds arrays from the item schema, so the friend id goes there too.
+                  items: { type: string, default: "__FRIEND_ID__", example: "__FRIEND_ID__" }
+                  default: ["__FRIEND_ID__"]
+                  example: ["__FRIEND_ID__"]
+      responses:
+        "201": { description: Created }
+
+  /api/conversations/direct:
+    post:
+      summary: Open a direct conversation with a friend
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, default: "__FRIEND_ID__", example: "__FRIEND_ID__" }
+      responses:
+        "201": { description: Created }
+
+  /api/conversations/{conversationId}:
+    get:
+      summary: Conversation details
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          example: "__DM_ID__"
+          schema: { type: string, default: "__DM_ID__", example: "__DM_ID__" }
+      responses:
+        "200": { description: OK }
+    patch:
+      summary: Rename a group (owner only)
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          example: "__GROUP_ID__"
+          schema: { type: string, default: "__GROUP_ID__", example: "__GROUP_ID__" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, default: "DAST group renamed", example: "DAST group renamed" }
+      responses:
+        "200": { description: OK }
+
+  /api/conversations/{conversationId}/messages:
+    get:
+      summary: List messages
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          example: "__DM_ID__"
+          schema: { type: string, default: "__DM_ID__", example: "__DM_ID__" }
+        - name: before
+          in: query
+          example: "2100-01-01T00:00:00.000Z_z"
+          schema: { type: string, default: "2100-01-01T00:00:00.000Z_z", example: "2100-01-01T00:00:00.000Z_z" }
+        - name: limit
+          in: query
+          example: 30
+          schema: { type: integer, default: 30, example: 30 }
+      responses:
+        "200": { description: OK }
+    post:
+      summary: Send a message
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          example: "__DM_ID__"
+          schema: { type: string, default: "__DM_ID__", example: "__DM_ID__" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body, clientMessageId]
+              properties:
+                body: { type: string, default: "hello from the DAST scan", example: "hello from the DAST scan" }
+                clientMessageId:
+                  type: string
+                  format: uuid
+                  default: "__CLIENT_MESSAGE_ID__"
+                  example: "__CLIENT_MESSAGE_ID__"
+      responses:
+        "201": { description: Created }
+
+  /api/conversations/{conversationId}/search:
+    get:
+      summary: Search messages in a conversation
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          example: "__DM_ID__"
+          schema: { type: string, default: "__DM_ID__", example: "__DM_ID__" }
+        - name: q
+          in: query
+          required: true
+          example: "hello"
+          schema: { type: string, default: "hello", example: "hello" }
+      responses:
+        "200": { description: OK }
+
+  /api/messages/{messageId}:
+    patch:
+      summary: Edit own message
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          example: "__MESSAGE_ID__"
+          schema: { type: string, default: "__MESSAGE_ID__", example: "__MESSAGE_ID__" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversationId, body]
+              properties:
+                conversationId: { type: string, default: "__DM_ID__", example: "__DM_ID__" }
+                body: { type: string, default: "edited by the DAST scan", example: "edited by the DAST scan" }
+      responses:
+        "200": { description: OK }
+
+  /api/admin/users:
+    get:
+      summary: Search users (admin)
+      parameters:
+        - name: q
+          in: query
+          example: "dast"
+          schema: { type: string, default: "dast", example: "dast" }
+      responses:
+        "200": { description: OK }
+
+  /api/admin/users/{userId}:
+    post:
+      summary: Moderate a user (admin)
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          example: "__FRIEND_ID__"
+          schema: { type: string, default: "__FRIEND_ID__", example: "__FRIEND_ID__" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [ban, unban], default: ban, example: ban }
+                banDays: { type: integer, default: 1, example: 1 }
+                reason: { type: string, default: "DAST scan", example: "DAST scan" }
+      responses:
+        "201": { description: OK }

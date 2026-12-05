@@ -1,0 +1,151 @@
+name: DAST
+
+on:
+  # Called by ci.yml on pull requests to main and pushes to main, so a critical
+  # finding fails CI and blocks merging and image publishing. Also runnable by hand.
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  scan:
+    name: ZAP + Wapiti + IDOR
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read # no secrets and no cloud access: the scan only touches this throwaway runner
+    env:
+      TARGET: http://localhost:3000
+      ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+      WAPITI_VERSION: "3.3.5"
+      # Gate threshold for ZAP: 3 = High, ZAP's highest risk level (it has no "Critical").
+      ZAP_FAIL_RISK: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The whole app runs on this runner with the local emulators from docker-compose.yml.
+      # Nothing here talks to Azure, so the scan cannot touch production.
+      - name: Start the app (throwaway environment)
+        run: |
+          secret="$(openssl rand -base64 32)" # fresh for this run, never stored
+          echo "::add-mask::$secret"
+          echo "BETTER_AUTH_SECRET=$secret" > .env
+          docker compose up -d --build
+
+      - name: Wait until the app is ready
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -fsS "$TARGET/api/ready"; then echo; exit 0; fi
+            sleep 5
+          done
+          echo "::error::App was not ready after 5 minutes"
+          exit 1
+
+      - name: ZAP baseline scan (passive, not logged in)
+        run: |
+          mkdir -p dast-reports
+          chmod 777 dast-reports # the ZAP container writes as its own user
+          docker run --rm --network host -v "$PWD/dast-reports:/zap/wrk:rw" "$ZAP_IMAGE" \
+            zap-baseline.py -t "$TARGET" -J zap-baseline.json -r zap-baseline.html -I
+
+      # No scanner knows which object belongs to whom, so IDOR is tested with
+      # several accounts: strangers and members try to reach alice's objects.
+      # Runs before Wapiti, on a clean state and with the app's rate limits on.
+      - name: IDOR / broken access control test
+        run: python3 .github/dast/idor_check.py dast-reports/idor.json
+
+      # Test users, a friendship, conversations and a message, so the scan
+      # reaches the code behind login and membership checks.
+      - name: Prepare test accounts and data
+        run: python3 .github/dast/setup_scan.py .github/dast/openapi.template.yaml dast-work/openapi.yaml
+
+      # Throwaway environment only: admin rights let the scan reach the admin API too.
+      - name: Make the scanner account an admin
+        run: |
+          docker compose exec -T db psql -U chat -d chat -v ON_ERROR_STOP=1 \
+            -c "update \"user\" set role = 'admin' where email = '$SCANNER_EMAIL'"
+
+      # Throwaway environment only: the app's rate limits (e.g. 10 messages / 10 s) would
+      # answer most scanner requests with 429. Rate limiting is covered by the integration tests.
+      - name: Clear rate-limit counters during the scan
+        run: |
+          docker compose exec -d redis sh -c \
+            'while true; do redis-cli --scan --pattern "rl:*" | xargs -r redis-cli del > /dev/null; sleep 0.2; done'
+
+      - name: Install Wapiti
+        run: |
+          python3 -m venv "$RUNNER_TEMP/wapiti"
+          "$RUNNER_TEMP/wapiti/bin/pip" install --quiet "wapiti3==$WAPITI_VERSION"
+
+      - name: Wapiti scan (XSS and SQL injection, logged in)
+        run: |
+          "$RUNNER_TEMP/wapiti/bin/wapiti" \
+            -u "$TARGET/" \
+            --swagger dast-work/openapi.yaml \
+            -C "better-auth.session_token=$SCANNER_COOKIE" \
+            -H "Origin: $TARGET" \
+            -m "xss,permanentxss,sql,timesql" \
+            -d 3 --tasks 4 \
+            --max-attack-time 240 --max-scan-time 1500 \
+            --flush-session --no-bugreport \
+            -dr 1 -f json -o dast-reports/wapiti.json
+
+      - name: Wapiti findings (summary)
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib
+          path = pathlib.Path("dast-reports/wapiti.json")
+          if not path.exists():
+              print("No Wapiti report"); raise SystemExit(0)
+          report = json.loads(path.read_text())
+          lines = ["## Wapiti (XSS, SQL injection)", "", "| Category | Findings |", "|---|---|"]
+          for kind in ("vulnerabilities", "anomalies"):
+              for name, items in report.get(kind, {}).items():
+                  if items:
+                      lines.append(f"| {name} ({kind}) | {len(items)} |")
+          if len(lines) == 4:
+              lines.append("| none | 0 |")
+          # Coverage: the status each API request got before the attacks. A non-2xx
+          # here means payloads for that endpoint never reached the code behind it.
+          lines += ["", "### Scan coverage (API requests before attacks)", "",
+                    "| Request | Status |", "|---|---|"]
+          for page in report.get("infos", {}).get("crawled_pages", []):
+              req, res = page.get("request", {}), page.get("response", {})
+              if "/api/" in req.get("url", ""):
+                  status = res.get("status_code")
+                  mark = "" if status and 200 <= status < 300 else " (payloads did not reach the handler)"
+                  lines.append(f"| {req.get('method')} {req['url'].split('3000', 1)[-1]} | {status}{mark} |")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write(text)
+          EOF
+
+      - name: Upload DAST reports as artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dast-reports
+          path: |
+            dast-reports
+            dast-work/openapi.yaml
+          if-no-files-found: warn
+          retention-days: 30
+
+      # Runs after the reports are uploaded. Also when an earlier step failed, so the
+      # summary shows which report is missing; a missing report fails the gate too.
+      - name: "Gate: fail on critical DAST findings"
+        if: ${{ !cancelled() }}
+        run: python3 .github/dast/dast_gate.py dast-reports
+
+      - name: Show app logs
+        if: failure()
+        run: docker compose logs --no-color --tail=200
+
+      - name: Stop the app
+        if: always()
+        run: docker compose down -v
