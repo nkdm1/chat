@@ -19,6 +19,8 @@ jobs:
       TARGET: http://localhost:3000
       ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
       WAPITI_VERSION: "3.3.5"
+      # Gate threshold for ZAP: 3 = High, ZAP's highest risk level (it has no "Critical").
+      ZAP_FAIL_RISK: "3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,6 +135,12 @@ jobs:
             dast-work/openapi.yaml
           if-no-files-found: warn
           retention-days: 30
+
+      # Runs after the reports are uploaded. Also when an earlier step failed, so the
+      # summary shows which report is missing; a missing report fails the gate too.
+      - name: "Gate: fail on critical DAST findings"
+        if: ${{ !cancelled() }}
+        run: python3 .github/dast/dast_gate.py dast-reports
 
       - name: Show app logs
         if: failure()
