@@ -5,6 +5,7 @@ docker compose, and calls its API the way the browser does: with the session
 cookie and the same-origin Origin header the CSRF check requires.
 """
 
+import base64
 import http.cookiejar
 import json
 import os
@@ -44,13 +45,19 @@ class Client:
         self.username = None
         self.email = None
 
-    def request(self, method, path, body=None, expect=(200, 201)):
-        """Calls the app; raises DastError unless the status is in `expect` (None = any)."""
+    def request(self, method, path, body=None, expect=(200, 201), raw=None, content_type=None):
+        """Calls the app; raises DastError unless the status is in `expect` (None = any).
+
+        `body` is sent as JSON; `raw` + `content_type` send any other payload (multipart).
+        """
         headers = {"Origin": APP}
         data = None
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
+        elif raw is not None:
+            data = raw
+            headers["Content-Type"] = content_type
         url = path if path.startswith("http") else APP + path
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
@@ -123,13 +130,43 @@ def befriend(requester, addressee):
     addressee.request("POST", f"/api/friends/requests/{request['requestId']}/accept")
 
 
-def send_message(client, conversation_id, body):
+def send_message(client, conversation_id, body, attachment_ids=()):
     _, message = client.request(
         "POST",
         f"/api/conversations/{conversation_id}/messages",
-        {"body": body, "clientMessageId": str(uuid.uuid4())},
+        {"body": body, "clientMessageId": str(uuid.uuid4()), "attachmentIds": list(attachment_ids)},
     )
     return message["id"]
+
+
+# Smallest valid PNG (1x1 px): the app checks uploads by their magic bytes.
+PNG_1PX = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
+def multipart_file(filename, content, mime):
+    """(body, content_type) of a multipart form with one `file` field, as the browser sends it."""
+    boundary = uuid.uuid4().hex
+    head = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+        f"Content-Type: {mime}\r\n\r\n"
+    ).encode()
+    return head + content + f"\r\n--{boundary}--\r\n".encode(), f"multipart/form-data; boundary={boundary}"
+
+
+def upload_png(client, conversation_id, expect=(200, 201)):
+    raw, content_type = multipart_file("dast.png", PNG_1PX, "image/png")
+    return client.request(
+        "POST", f"/api/conversations/{conversation_id}/attachments",
+        raw=raw, content_type=content_type, expect=expect,
+    )
+
+
+def friend_code(client):
+    _, code = client.request("GET", "/api/me/friend-code")
+    return code["code"]
 
 
 def export_env(**values):

@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   scan:
-    name: ZAP + Wapiti
+    name: ZAP + Wapiti + IDOR
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -48,6 +48,12 @@ jobs:
           chmod 777 dast-reports # the ZAP container writes as its own user
           docker run --rm --network host -v "$PWD/dast-reports:/zap/wrk:rw" "$ZAP_IMAGE" \
             zap-baseline.py -t "$TARGET" -J zap-baseline.json -r zap-baseline.html -I
+
+      # No scanner knows which object belongs to whom, so IDOR is tested with
+      # several accounts: strangers and members try to reach alice's objects.
+      # Runs before Wapiti, on a clean state and with the app's rate limits on.
+      - name: IDOR / broken access control test
+        run: python3 .github/dast/idor_check.py dast-reports/idor.json
 
       # Test users, a friendship, conversations and a message, so the scan
       # reaches the code behind login and membership checks.
@@ -101,9 +107,19 @@ jobs:
                       lines.append(f"| {name} ({kind}) | {len(items)} |")
           if len(lines) == 4:
               lines.append("| none | 0 |")
+          # Coverage: the status each API request got before the attacks. A non-2xx
+          # here means payloads for that endpoint never reached the code behind it.
+          lines += ["", "### Scan coverage (API requests before attacks)", "",
+                    "| Request | Status |", "|---|---|"]
+          for page in report.get("infos", {}).get("crawled_pages", []):
+              req, res = page.get("request", {}), page.get("response", {})
+              if "/api/" in req.get("url", ""):
+                  status = res.get("status_code")
+                  mark = "" if status and 200 <= status < 300 else " (payloads did not reach the handler)"
+                  lines.append(f"| {req.get('method')} {req['url'].split('3000', 1)[-1]} | {status}{mark} |")
           text = "\n".join(lines) + "\n"
           print(text)
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
               fh.write(text)
           EOF
 
