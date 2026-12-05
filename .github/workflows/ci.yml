@@ -7,6 +7,14 @@ on:
     branches: [main]
 
 jobs:
+  sast:
+    # CodeQL scan + critical-severity gate from sast.yml. If it fails, CI fails,
+    # so publish-image (which runs only after a green CI on main) is skipped.
+    uses: ./.github/workflows/sast.yml
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
   check:
     runs-on: ubuntu-latest
     services:

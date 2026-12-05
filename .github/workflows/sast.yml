@@ -1,0 +1,54 @@
+name: SAST
+
+on:
+  push:
+    branches-ignore: [main] # main and PRs to main are scanned by CI, which calls this workflow
+  workflow_call: # called by ci.yml, so a critical finding fails CI and blocks image publishing
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      # github.workflow is "SAST" when run on its own and "CI" when called from ci.yml,
+      # so the two never cancel each other.
+      group: sast-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      security-events: write # upload results to the Security tab
+      actions: read
+    env:
+      # Critical = security-severity >= 9.0 (CVSS), same as "Critical" in the GitHub UI.
+      FAIL_ON_SCORE: "9.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: javascript-typescript
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:javascript-typescript
+          output: sarif-results
+
+      - name: Upload SARIF report as artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-sarif
+          path: sarif-results
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: "Gate: fail on critical findings"
+        run: python3 .github/scripts/sarif_gate.py sarif-results --min-score "$FAIL_ON_SCORE"
