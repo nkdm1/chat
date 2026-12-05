@@ -155,9 +155,9 @@ export async function downloadAttachment(me: SessionUser, id: string) {
   if (!row.messageId && row.uploaderId !== me.id) {
     throw notFound("Attachment not found");
   }
-  if (!(await canReadAttachment(me, row))) {
-    throw notFound("Attachment not found");
-  }
+  // INTENTIONALLY VULNERABLE (DAST gate test, do not merge): the membership
+  // check is gone, so any signed-in user can download any sent attachment.
+  void canReadAttachment;
 
   // Files are at most 5 MB, so buffering is fine and keeps types simple.
   const content = await blobs().getBlobClient(row.blobName).downloadToBuffer();

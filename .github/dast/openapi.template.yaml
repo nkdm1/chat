@@ -194,3 +194,26 @@ paths:
                 reason: { type: string, default: "DAST scan", example: "DAST scan" }
       responses:
         "201": { description: OK }
+
+  # INTENTIONALLY VULNERABLE test routes (DAST gate test branch only, do not merge)
+  /api/dast-canary/xss:
+    get:
+      summary: CANARY - reflected XSS
+      parameters:
+        - name: q
+          in: query
+          example: "hello"
+          schema: { type: string, default: "hello", example: "hello" }
+      responses:
+        "200": { description: OK }
+
+  /api/dast-canary/sqli:
+    get:
+      summary: CANARY - SQL injection
+      parameters:
+        - name: username
+          in: query
+          example: "alice"
+          schema: { type: string, default: "alice", example: "alice" }
+      responses:
+        "200": { description: OK }

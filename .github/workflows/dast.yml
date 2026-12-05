@@ -2,7 +2,7 @@ name: DAST
 
 on:
   push:
-    branches: [feat/dast] # TEMPORARY while DAST is being built; remove before merging
+    branches: [feat/dast, test/dast-gate] # TEMPORARY while DAST is being built; remove before merging
   workflow_call: # will be called by ci.yml, like sast.yml
   workflow_dispatch:
 
