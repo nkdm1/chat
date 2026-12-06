@@ -51,6 +51,41 @@ jobs:
           docker run --rm --network host -v "$PWD/dast-reports:/zap/wrk:rw" "$ZAP_IMAGE" \
             zap-baseline.py -t "$TARGET" -J zap-baseline.json -r zap-baseline.html -I
 
+      # The alert list itself, sorted by risk; the gate below only counts alert types.
+      - name: ZAP findings (summary)
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib
+          path = pathlib.Path("dast-reports/zap-baseline.json")
+          if not path.exists():
+              print("No ZAP report"); raise SystemExit(0)
+          report = json.loads(path.read_text())
+          risks = {3: "High", 2: "Medium", 1: "Low", 0: "Informational"}
+          fail_risk = int(os.environ.get("ZAP_FAIL_RISK", "3"))
+          alerts = [alert for site in report.get("site", []) for alert in site.get("alerts", [])]
+          alerts.sort(key=lambda a: (-int(a.get("riskcode", 0)), a.get("alert", "")))
+          lines = ["## ZAP Baseline (passive scan, not logged in)", "",
+                   f"Blocking: risk {risks.get(fail_risk, fail_risk)} or higher. "
+                   "Full report: `zap-baseline.html` in the `dast-reports` artifact.", "",
+                   "| Risk | Alert | ZAP ID | CWE | Instances | Example URL |", "|---|---|---|---|---|---|"]
+          for alert in alerts:
+              risk = int(alert.get("riskcode", 0))
+              cwe = alert.get("cweid", "")
+              cwe = f"CWE-{cwe}" if str(cwe).isdigit() and int(cwe) > 0 else ""
+              uri = (alert.get("instances") or [{}])[0].get("uri", "")
+              example = uri.split("://", 1)[-1].partition("/")[2]
+              risk_text = risks.get(risk, str(risk)) + (" (blocking)" if risk >= fail_risk else "")
+              lines.append(f"| {risk_text} | {alert.get('alert')} | {alert.get('pluginid')} | {cwe} "
+                           f"| {alert.get('count', '')} | `/{example}` |")
+          if not alerts:
+              lines.append("| none | | | | 0 | |")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+              fh.write(text)
+          EOF
+
       # No scanner knows which object belongs to whom, so IDOR is tested with
       # several accounts: strangers and members try to reach alice's objects.
       # Runs before Wapiti, on a clean state and with the app's rate limits on.
