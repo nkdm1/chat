@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { authErrorMessage } from "@/lib/auth-errors";
 import {
+  plainTextSchema,
   resetPasswordSchema,
   signInSchema,
   signUpApiSchema,
@@ -69,6 +70,22 @@ describe("resetPasswordSchema", () => {
       confirm: valid.password,
     });
     expect(ok.success).toBe(true);
+  });
+});
+
+describe("plainTextSchema", () => {
+  const schema = plainTextSchema(10);
+
+  it("trims and accepts ordinary text", () => {
+    expect(schema.parse("  spam bot  ")).toBe("spam bot");
+  });
+
+  it.each([
+    ["a NUL byte", "spam\u0000"],
+    ["a line break", "line\nbreak"],
+    ["too long text", "x".repeat(11)],
+  ])("rejects %s", (_, value) => {
+    expect(schema.safeParse(value).success).toBe(false);
   });
 });
 

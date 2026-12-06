@@ -40,6 +40,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
 
   return (
     <form
+      method="post"
       onSubmit={form.handleSubmit(onSubmit)}
       noValidate
       className="space-y-4"

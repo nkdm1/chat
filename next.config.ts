@@ -12,6 +12,10 @@ const securityHeaders = [
     key: "Permissions-Policy",
     value: "camera=(), microphone=(), geolocation=(), payment=()",
   },
+  // No shared browsing context with cross-origin windows, and our responses
+  // cannot be embedded by other sites (ZAP 90004).
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
   ...(isDev
     ? []
     : [
