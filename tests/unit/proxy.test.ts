@@ -10,6 +10,7 @@ describe("proxy", () => {
       /script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/,
     );
     expect(csp).toContain("connect-src 'self' ws://localhost:8085");
+    expect(csp).toContain("worker-src 'self'");
     expect(csp).not.toContain("script-src 'self' 'unsafe-inline'");
     const other = proxy(new NextRequest("http://localhost:3000/")).headers.get(
       "content-security-policy",
