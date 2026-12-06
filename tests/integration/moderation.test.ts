@@ -6,6 +6,7 @@ import * as metricsRoute from "@/app/api/admin/metrics/route";
 import * as reportActionRoute from "@/app/api/admin/reports/[id]/route";
 import * as reportsRoute from "@/app/api/admin/reports/route";
 import * as userActionRoute from "@/app/api/admin/users/[id]/route";
+import * as usersRoute from "@/app/api/admin/users/route";
 import * as attachmentRoute from "@/app/api/attachments/[id]/route";
 import * as uploadRoute from "@/app/api/conversations/[id]/attachments/route";
 import * as messagesRoute from "@/app/api/conversations/[id]/messages/route";
@@ -267,6 +268,24 @@ describe("reports and admin", () => {
       params: { id: admin.id },
     });
     expect(res.json.error.code).toBe("SELF_ACTION");
+  });
+
+  it("answers 400, not 500, to control characters in admin input", async () => {
+    const admin = await makeAdmin("mod");
+    const bob = await makeUser("bob");
+    const search = await call(usersRoute.GET, {
+      cookie: admin.cookie,
+      path: "/api/admin/users?q=bob%00",
+      params: {},
+    });
+    expect(search.status).toBe(400);
+    const ban = await call(userActionRoute.POST, {
+      method: "POST",
+      cookie: admin.cookie,
+      body: { action: "ban", reason: "spam\u0000" },
+      params: { id: bob.id },
+    });
+    expect(ban.status).toBe(400);
   });
 
   it("reports metrics", async () => {
