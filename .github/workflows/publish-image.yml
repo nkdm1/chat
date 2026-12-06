@@ -47,12 +47,52 @@ jobs:
           target: migrator
           push: true
           tags: websecchatacr.azurecr.io/chat-migrator:${{ github.event.workflow_run.head_sha }}
+      # Keyless signing with Sigstore: the job's GitHub OIDC token (id-token: write) is
+      # exchanged for a short-lived certificate bound to this workflow on main, so there
+      # is no signing key to store or leak. Signatures are pushed to ACR next to the
+      # images, and each signing is recorded in the public Rekor transparency log.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: Sign images by digest
+        env:
+          APP_IMAGE: websecchatacr.azurecr.io/chat@${{ steps.app.outputs.digest }}
+          MIGRATOR_IMAGE: websecchatacr.azurecr.io/chat-migrator@${{ steps.migrator.outputs.digest }}
+        run: |
+          cosign sign --yes "$APP_IMAGE"
+          cosign sign --yes "$MIGRATOR_IMAGE"
+
+      # Checks the signatures the way a deployment should: signed by publish-image.yml
+      # on main, with a certificate issued for GitHub Actions. Fails the job otherwise.
+      - name: Verify signatures
+        env:
+          APP_IMAGE: websecchatacr.azurecr.io/chat@${{ steps.app.outputs.digest }}
+          MIGRATOR_IMAGE: websecchatacr.azurecr.io/chat-migrator@${{ steps.migrator.outputs.digest }}
+          CERT_IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/publish-image.yml@refs/heads/main
+          CERT_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          for image in "$APP_IMAGE" "$MIGRATOR_IMAGE"; do
+            cosign verify "$image" --certificate-identity "$CERT_IDENTITY" \
+              --certificate-oidc-issuer "$CERT_ISSUER" > /dev/null
+            echo "Signature verified: $image"
+          done
+
       - name: Record immutable image references
         env:
           APP_DIGEST: ${{ steps.app.outputs.digest }}
           MIGRATOR_DIGEST: ${{ steps.migrator.outputs.digest }}
+          CERT_IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/publish-image.yml@refs/heads/main
         run: |
           {
             echo 'Application: `websecchatacr.azurecr.io/chat@'"${APP_DIGEST}"'`'
             echo 'Migrator: `websecchatacr.azurecr.io/chat-migrator@'"${MIGRATOR_DIGEST}"'`'
+            echo ''
+            echo 'Both images are signed with Cosign (keyless) and the signatures were verified. Check before deploying:'
+            echo ''
+            echo '```'
+            echo "cosign verify websecchatacr.azurecr.io/chat@${APP_DIGEST} \\"
+            echo "  --certificate-identity ${CERT_IDENTITY} \\"
+            echo '  --certificate-oidc-issuer https://token.actions.githubusercontent.com'
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
