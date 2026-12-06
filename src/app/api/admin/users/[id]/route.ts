@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { plainTextSchema } from "@/lib/validation";
 import { actOnUser } from "@/server/admin";
 import { readJson, withUser } from "@/server/http";
 
@@ -7,7 +8,7 @@ const body = z.object({
   banDays: z
     .union([z.literal(1), z.literal(7), z.literal(30), z.null()])
     .optional(),
-  reason: z.string().trim().max(300).optional(),
+  reason: plainTextSchema(300).optional(),
 });
 
 export const POST = withUser<{ id: string }>(
