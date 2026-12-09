@@ -18,7 +18,6 @@ function contentSecurityPolicy(nonce: string) {
     "font-src 'self'",
     `connect-src 'self' ${webPubSubClientOrigin()}`,
     "media-src 'self'",
-    "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

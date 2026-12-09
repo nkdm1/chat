@@ -15,7 +15,6 @@ export function ResendForm() {
   }
   return (
     <form
-      method="post"
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();

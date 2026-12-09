@@ -154,7 +154,6 @@ export function TwoFactorSettings({ enabled }: { enabled: boolean }) {
 
       {view.step === "password" && (
         <form
-          method="post"
           className="animate-enter space-y-3"
           onSubmit={(e) => {
             e.preventDefault();

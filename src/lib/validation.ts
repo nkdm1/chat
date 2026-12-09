@@ -120,18 +120,6 @@ export const reactionSchema = z.object({
   emoji: z.enum(REACTION_EMOJI),
 });
 
-/**
- * Single-line free text typed by admins (user search, ban reason, report note).
- * Control characters are rejected: PostgreSQL refuses NUL in text, which made
- * these endpoints answer 500 instead of 400 (found by the DAST scan).
- */
-export const plainTextSchema = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max, `At most ${max} characters`)
-    .regex(/^[^\p{Cc}]*$/u, "Control characters are not allowed");
-
 export const searchSchema = z.object({
   q: z.string().trim().min(2, "Type at least 2 characters").max(100),
 });
