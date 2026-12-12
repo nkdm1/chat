@@ -8,6 +8,7 @@ import { defaultStatements } from "better-auth/plugins/admin/access";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
+import { clientIp, logSignInAttempt } from "@/lib/auth-log";
 import { sendMailInBackground } from "@/lib/email";
 import { resetPasswordEmail, verificationEmail } from "@/lib/email-templates";
 import { env } from "@/lib/env";
@@ -22,6 +23,21 @@ const roles = {
   }),
   user: ac.newRole({ user: [], session: [] }),
 };
+
+// Endpoints whose every attempt goes to the sign-in security log.
+const SIGN_IN_STEPS = new Map<string, "password" | "second_factor">([
+  ["/sign-in/email", "password"],
+  ["/two-factor/verify-totp", "second_factor"],
+  ["/two-factor/verify-backup-code", "second_factor"],
+]);
+
+/** Error code of a failed auth endpoint; undefined when it succeeded. */
+function failureReason(returned: unknown) {
+  if (returned instanceof APIError) {
+    return returned.body?.code ?? String(returned.status);
+  }
+  return undefined;
+}
 
 export const auth = betterAuth({
   appName: "chat",
@@ -103,6 +119,26 @@ export const auth = betterAuth({
       }
       // Continue with the normalized values (trimmed, lowercased).
       return { context: { ...ctx, body: { ...ctx.body, ...parsed.data } } };
+    }),
+    // Every sign-in attempt, successful or not, goes to the security log.
+    // oxlint-disable-next-line typescript/require-await
+    after: createAuthMiddleware(async (ctx) => {
+      const step = SIGN_IN_STEPS.get(ctx.path);
+      if (!step) {
+        return;
+      }
+      const reason = failureReason(ctx.context.returned);
+      const email: unknown = ctx.body?.email;
+      logSignInAttempt({
+        step,
+        result: reason ? "failed" : "ok",
+        reason,
+        email:
+          typeof email === "string" ? email.trim().toLowerCase() : undefined,
+        userId: ctx.context.newSession?.user.id,
+        ip: clientIp(ctx.headers),
+        userAgent: ctx.headers?.get("user-agent") ?? undefined,
+      });
     }),
   },
   plugins: [
